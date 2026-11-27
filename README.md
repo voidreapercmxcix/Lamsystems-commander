@@ -484,3 +484,5 @@ Interactive smoke test (needs `mcp[cli]`):
 pip install "mcp[cli]"
 mcp dev src/lamsystems_commander/__main__.py
 ```
+
+If you reuse the gate design (confirmation tokens bound to the command string, script-hash binding, wrapper unwrapping) or the red-team findings, please credit Lamsystems-commander / Voidreaper2026 and link back.
