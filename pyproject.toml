@@ -8,13 +8,13 @@ version = "0.1.0"
 description = "Safety-first local MCP server: strict-allowlist shell, files, search, processes and git with human-in-the-loop gating. A self-hosted Desktop Commander alternative."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 authors = [{ name = "James (LamSystems)" }]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

@@ -7,7 +7,7 @@ confirmation dialog** and a **sudo password dialog**.
 
 **Local only.** No account, no hosted relay, no per-call metering, no region
 clause, nothing that can be switched off from somewhere else. It is a Python
-process on your machine speaking MCP over stdio. MIT licensed.
+process on your machine speaking MCP over stdio. Apache-2.0 licensed.
 
 Two modes, one env var:
 
@@ -446,7 +446,7 @@ the agent entirely. Any application-level bypass hits `Permission Denied`.
 ```
 Lamsystems-commander/
 ├── pyproject.toml
-├── README.md · CHANGELOG.md · SECURITY.md · LICENSE
+├── README.md · CHANGELOG.md · SECURITY.md · LICENSE · NOTICE
 ├── test_prefilter.py              # claude-mode harness; chains the strict one
 ├── test_prefilter_strict.py       # strict-mode harness
 ├── check_import.py                # import + tool registration smoke check
@@ -485,4 +485,13 @@ pip install "mcp[cli]"
 mcp dev src/lamsystems_commander/__main__.py
 ```
 
-If you reuse the gate design (confirmation tokens bound to the command string, script-hash binding, wrapper unwrapping) or the red-team findings, please credit Lamsystems-commander / Voidreaper2026 and link back.
+## Licence and attribution
+
+Licensed under the [Apache License 2.0](LICENSE). Versions up to and including
+v0.2.0 were released under MIT and remain available under those terms.
+
+If you redistribute this project or a derivative of it, Apache-2.0 requires
+you to include the attribution in [NOTICE](NOTICE) and to mark the files you
+changed. If you reuse the gate design (confirmation tokens bound to the
+command string, script-hash binding, wrapper unwrapping) or the red-team
+findings, credit Lamsystems-commander / Voidreaper2026 and link back.

@@ -6,6 +6,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed — Licence
+- **Relicensed from MIT to Apache-2.0**, with a `NOTICE` file. Redistributors
+  must carry the NOTICE attribution and mark changed files. Releases up to
+  and including v0.2.0 remain available under MIT.
+
 ### Changed — BREAKING
 - **Default mode is now `claude`: no binary allowlist.** Any installed binary
   runs; pipes, redirects, globs, `curl`, `ssh`, `gh`, package installs and

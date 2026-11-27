@@ -1,0 +1,14 @@
+Lamsystems-commander
+Copyright 2026 Voidreaper2026 / LamSystems
+https://github.com/voidreapercmxcix/Lamsystems-commander
+
+This product includes software developed by Voidreaper2026 / LamSystems,
+including the human-in-the-loop gate design (one-time confirmation tokens
+bound to the exact command string, script runs bound to a SHA-256 of the
+script's content, wrapper unwrapping before gate checks, and the strict
+hostile-model mode) and the red-team findings documented in README.md.
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+Under Section 4(d) of that licence, any redistribution of this work or a
+derivative work must include a readable copy of the attribution notices
+contained in this NOTICE file.
