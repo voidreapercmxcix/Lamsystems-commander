@@ -95,6 +95,11 @@ from lamsystems_commander.prompt import (
     sudo_cache_get, sudo_cache_put, sudo_cache_clear, sudo_cache_enabled,
 )
 
+import logging
+
+# Same logger server.py writes to (~/.commander_workspace/tool_calls.log).
+_log = logging.getLogger("lamsystems_commander.tools")
+
 
 # ---------------------------------------------------------------------------
 # Destructive command confirmation tokens
@@ -138,9 +143,17 @@ def consume_confirmed_command(command: str) -> bool:
     expected = _confirmed_script_fingerprints.pop(command, None)
     try:
         current = script_fingerprint(command)
-    except OSError:
+    except OSError as e:
+        _log.warning(f"TOKEN VOID | script unreadable at run time ({e}) | command={command!r}")
         return False
-    return current == expected
+    if current != expected:
+        _log.warning(
+            f"TOKEN VOID | script changed since approval | approved_sha256={expected} | "
+            f"current_sha256={current} | command={command!r}"
+        )
+        return False
+    _log.info(f"TOKEN USED | one-time approval consumed | script_sha256={current} | command={command!r}")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1353,6 +1366,7 @@ async def execute_command(
         if consume_confirmed_command(command):
             pass  # token consumed — fall through to per-block execution
         elif is_session_declined(command):
+            _log.warning(f"BLOCKED | declined earlier this session | command={command!r}")
             return {
                 "exit_code": -1,
                 "stdout": "",
@@ -1365,6 +1379,7 @@ async def execute_command(
                 "sudo_method": "blocked_session_decline",
             }
         else:
+            _log.warning(f"BLOCKED | no approval token | command={command!r}")
             return {
                 "exit_code": -1,
                 "stdout": "",
@@ -1511,9 +1526,11 @@ async def _execute_atomic_block(
             except Exception:
                 pass
             if not _sudo_auth_failed(result):
+                _log.info(f"SUDO | cached password used (no dialog) | command={block_str!r}")
                 result["sudo_used"] = True
                 result["sudo_method"] = "cache"
                 return result
+            _log.warning(f"SUDO | cached password rejected by sudo, prompting again | command={block_str!r}")
             sudo_cache_clear()  # stale/wrong - fall through and prompt again
 
     # ---- sudo path: resolve approval through the strategy chain ----
@@ -1578,6 +1595,8 @@ async def _execute_atomic_block(
         )
         result["sudo_used"] = True
         result["sudo_method"] = approval.method
+        if _sudo_auth_failed(result):
+            _log.warning(f"SUDO | password rejected by sudo | method={approval.method} | command={block_str!r}")
 
         # Cache the password for later NON-destructive sudo commands this run
         # (opt-in), so a read-only scan only prompts once. Never for destructive

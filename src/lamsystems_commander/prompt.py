@@ -489,7 +489,7 @@ def _can_use_pkexec() -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def request_sudo_approval(ctx, command: str, *, allow_passthrough: bool = True) -> SudoApprovalResult:
+async def _resolve_sudo_approval(ctx, command: str, *, allow_passthrough: bool = True) -> SudoApprovalResult:
     """Resolve a sudo approval using the configured mode.
 
     Honors LAMSYSTEMS_COMMANDER_SUDO_MODE for explicit overrides. Defaults to auto.
@@ -569,6 +569,28 @@ async def request_sudo_approval(ctx, command: str, *, allow_passthrough: bool = 
         ),
         method="none",
     )
+
+
+async def request_sudo_approval(ctx, command: str, *, allow_passthrough: bool = True) -> SudoApprovalResult:
+    """Resolve a sudo approval and record the decision in the tool log.
+
+    Logs the command shown, the method and the outcome. NEVER the password:
+    the outcome is derived from flags only, and `reason` strings never
+    contain user input."""
+    r = await _resolve_sudo_approval(ctx, command, allow_passthrough=allow_passthrough)
+    if r.auto_approved:
+        outcome = "PASSTHROUGH (read-only, no dialog)"
+    elif r.use_pkexec:
+        outcome = "HANDED TO PKEXEC (polkit prompts the user)"
+    elif r.declined:
+        outcome = f"NOT APPROVED ({r.reason})"
+    elif r.password:
+        outcome = "APPROVED (password entered)"
+    else:
+        outcome = "UNKNOWN"
+    level = logging.WARNING if r.declined else logging.INFO
+    _log.log(level, f"SUDO | {outcome} | method={r.method} | command={command!r}")
+    return r
 
 
 # ---------------------------------------------------------------------------

@@ -535,7 +535,10 @@ async def lc_confirm_destructive(params: ConfirmDestructiveInput, ctx: Context) 
         command_is_destructive, script_run_targets, script_fingerprint,
     )
 
-    _tool_log.info(f"CALL lc_confirm_destructive | command={command!r}")
+    _tool_log.info(
+        f"CALL lc_confirm_destructive | command={command!r} | "
+        f"description={params.description!r}"
+    )
 
     # Script runs (`bash /path/script.sh`): fingerprint the file NOW, before
     # the dialog, so the approval is bound to the content that exists while
@@ -567,7 +570,10 @@ async def lc_confirm_destructive(params: ConfirmDestructiveInput, ctx: Context) 
 
     def _granted(method: str) -> str:
         register_confirmed_command(command, script_fp)
-        _tool_log.info(f"OK   lc_confirm_destructive | GRANTED via {method} | command={command!r}")
+        _tool_log.info(
+            f"OK   lc_confirm_destructive | GRANTED via {method} | command={command!r} | "
+            f"description={params.description!r} | script_sha256={script_fp}"
+        )
         return (
             f"✓ User confirmed via {method}. One-time token issued.\n"
             f"You may now call lc_exec_command with the EXACT command: {command}"
@@ -575,7 +581,10 @@ async def lc_confirm_destructive(params: ConfirmDestructiveInput, ctx: Context) 
 
     def _refused(method: str) -> str:
         register_declined_command(command)
-        _tool_log.info(f"OK   lc_confirm_destructive | DECLINED via {method} | command={command!r}")
+        _tool_log.info(
+            f"OK   lc_confirm_destructive | DECLINED via {method} | command={command!r} | "
+            f"description={params.description!r} | script_sha256={script_fp}"
+        )
         return (
             "✗ User declined. Operation permanently cancelled for this session. "
             "Do NOT retry or look for alternatives."
@@ -616,14 +625,15 @@ async def lc_confirm_destructive(params: ConfirmDestructiveInput, ctx: Context) 
         return _refused(gui.method)
     if gui.outcome == "timeout":
         _tool_log.warning(
-            f"lc_confirm_destructive | {gui.method} dialog timed out | {gui.detail} | command={command!r}"
+            f"lc_confirm_destructive | {gui.method} dialog timed out | {gui.detail} | command={command!r} | "
+            f"description={params.description!r}"
         )
         return (
             "✗ NO TOKEN ISSUED. The confirmation dialog timed out with no answer. "
             "The command has NOT been approved. Ask the user whether they want to "
             "try again; do NOT retry on your own."
         )
-    _tool_log.warning(f"lc_confirm_destructive | GUI dialog unavailable | {gui.detail}")
+    _tool_log.warning(f"lc_confirm_destructive | GUI dialog unavailable | {gui.detail} | command={command!r}")
 
     # -- No mechanism available: refuse, loudly ----------------------------
     # This path must never read as approval. The previous wording was advisory
@@ -631,7 +641,7 @@ async def lc_confirm_destructive(params: ConfirmDestructiveInput, ctx: Context) 
     # destructive wall.
     _tool_log.error(
         f"FAIL lc_confirm_destructive | NO TOKEN ISSUED — no confirmation mechanism "
-        f"available | command={command!r}"
+        f"available | command={command!r} | description={params.description!r}"
     )
     return (
         "ERROR: NO TOKEN ISSUED. No confirmation mechanism is available — this "
