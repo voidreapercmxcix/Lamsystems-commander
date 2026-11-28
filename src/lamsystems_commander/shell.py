@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """Shell execution with human-in-the-loop sudo gating.
 
 Design:

@@ -487,6 +487,7 @@ mcp dev src/lamsystems_commander/__main__.py
 
 ## Licence and attribution
 
+Copyright 2026 Voidreaper2026 / LamSystems.
 Licensed under the [Apache License 2.0](LICENSE). Versions up to and including
 v0.2.0 were released under MIT and remain available under those terms.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """File operation tools — read, write, edit, list, move, stat, mkdir.
 
 These run as the user owning the MCP server process. Operations on root-owned

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """Search tools — by name and by content.
 
 Prefers ripgrep (`rg`) when installed for content search because it is dramatically

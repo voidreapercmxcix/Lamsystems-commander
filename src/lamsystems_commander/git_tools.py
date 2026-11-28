@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """Git helpers — thin async wrappers around the git CLI.
 
 These exist so the LLM can answer common questions ("what changed?", "what's the

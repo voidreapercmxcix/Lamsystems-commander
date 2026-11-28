@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """lamsystems_commander — Desktop Commander-style MCP server for Claude and other MCP clients.
 
 Tools (all prefixed `lc_` so they don't collide with any other MCP server):

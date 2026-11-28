@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """Password-prompt strategies for the sudo gate.
 
 Resolution order (auto mode):

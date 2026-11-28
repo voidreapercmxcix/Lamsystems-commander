@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Voidreaper2026 / LamSystems
 """Process management: list, kill, and interact with long-running processes.
 
 Long-running processes are tracked in an in-memory session registry. Each gets
