@@ -28,6 +28,7 @@ Why these in particular:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import logging
 import os
@@ -35,6 +36,7 @@ import shlex
 import shutil
 import signal
 import time
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
 
@@ -381,14 +383,22 @@ async def _dialog_communicate(proc, *, timeout: float):
 # ---------------------------------------------------------------------------
 # The destroy gate's kdialog --warningyesno gets Plasma's warning sound for
 # free; the sudo --password dialog is silent, so it is easy to miss while
-# typing elsewhere. Play the same "dialog-warning" sound when a sudo dialog
-# appears. Fire-and-forget: never delays or blocks the dialog, fails silently.
+# typing elsewhere or away from the desk. While a sudo dialog is open, play
+# sounds/sudo-alert.wav twice when it appears, then once every
+# _SUDO_ALERT_REPEAT_S seconds until it is answered or times out. Falls back
+# to the desktop "dialog-warning" sound if the clip or a player is missing.
+# Runs as a background task: never delays or blocks the dialog, fails silently.
+_SUDO_ALERT_CLIP = Path(__file__).resolve().parent / "sounds" / "sudo-alert.wav"
+_SUDO_ALERT_REPEAT_S: float = 10.0
 _ALERT_SOUND_FILE = "/usr/share/sounds/ocean/stereo/dialog-warning.oga"
 _ALERT_SOUND_FALLBACK = "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"
-_alert_tasks: set = set()
 
 
 def _alert_sound_argv() -> Optional[list[str]]:
+    if _SUDO_ALERT_CLIP.is_file():
+        for player in ("paplay", "pw-play"):
+            if shutil.which(player):
+                return [player, str(_SUDO_ALERT_CLIP)]
     if shutil.which("canberra-gtk-play"):
         return ["canberra-gtk-play", "-i", "dialog-warning",
                 "-d", "lamsystems-commander sudo approval"]
@@ -404,22 +414,9 @@ def _alert_sound_argv() -> Optional[list[str]]:
     return None
 
 
-async def _reap_alert(proc) -> None:
-    """Wait for the sound player to exit so it never lingers as a zombie."""
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=10)
-    except Exception:
-        try:
-            proc.kill()
-            await proc.wait()
-        except Exception:
-            pass
-
-
-async def _play_alert_sound(env: dict) -> None:
-    argv = _alert_sound_argv()
-    if argv is None:
-        return
+async def _play_alert_once(argv: list[str], env: dict) -> None:
+    """Play the alert and wait for it to finish (max 5s). If the alert loop is
+    cancelled mid-play (dialog answered), the player is killed so it stops."""
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -432,9 +429,48 @@ async def _play_alert_sound(env: dict) -> None:
     except Exception as e:
         _log.debug(f"sudo alert sound failed to start ({type(e).__name__}: {e})")
         return
-    task = asyncio.create_task(_reap_alert(proc))
-    _alert_tasks.add(task)
-    task.add_done_callback(_alert_tasks.discard)
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except BaseException:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.shield(proc.wait())
+        except BaseException:
+            pass
+        raise
+
+
+async def _sudo_alert_loop(env: dict) -> None:
+    """Double play on open, then one play every _SUDO_ALERT_REPEAT_S seconds,
+    forever (the caller cancels it when the dialog closes)."""
+    interval = _SUDO_ALERT_REPEAT_S
+    argv = _alert_sound_argv()
+    if argv is None:
+        return
+    try:
+        await _play_alert_once(argv, env)
+        await _play_alert_once(argv, env)
+        while True:
+            await asyncio.sleep(interval)
+            await _play_alert_once(argv, env)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        _log.debug(f"sudo alert loop stopped ({type(e).__name__}: {e})")
+
+
+@contextlib.asynccontextmanager
+async def _sudo_alert(env: dict):
+    """Keep the sudo alert sounding for as long as the `async with` body runs."""
+    task = asyncio.create_task(_sudo_alert_loop(env))
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def _try_gui_dialog(
@@ -452,17 +488,16 @@ async def _try_gui_dialog(
     if env is None:
         # No graphical session reachable from this process — dialog would just hang.
         return None
-    if play_alert:
-        await _play_alert_sound(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        binary_name, *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        env=env,
-    )
-    stdout, stderr = await _dialog_communicate(proc, timeout=_SUDO_DIALOG_TIMEOUT_S)
+    async with (_sudo_alert(env) if play_alert else contextlib.nullcontext()):
+        proc = await asyncio.create_subprocess_exec(
+            binary_name, *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+            env=env,
+        )
+        stdout, stderr = await _dialog_communicate(proc, timeout=_SUDO_DIALOG_TIMEOUT_S)
     if stdout is not None:
         _log_dialog_stderr(method_label, proc.returncode, stderr, "<password dialog>")
     if stdout is None:
@@ -499,15 +534,21 @@ async def _try_zenity(command: str) -> Optional[SudoApprovalResult]:
     title = "lamsystems-commander — sudo approval"
     # zenity --password ignores --text, so pre-screen with a confirm dialog so the
     # user can SEE the command before typing their password.
-    confirm = await _try_zenity_confirm(command, title)
-    if confirm is False:
-        return SudoApprovalResult(declined=True, reason="User declined the command preview", method="zenity")
-    return await _try_gui_dialog(
-        "zenity",
-        ["--password", f"--title={title}"],
-        method_label="zenity",
-        play_alert=False,  # the confirm dialog just before it already pinged
-    )
+    env = gui_env()
+    if shutil.which("zenity") is None or env is None:
+        return None
+    # One alert spans both dialogs: no second double-play when the password
+    # box replaces the confirm box.
+    async with _sudo_alert(env):
+        confirm = await _try_zenity_confirm(command, title)
+        if confirm is False:
+            return SudoApprovalResult(declined=True, reason="User declined the command preview", method="zenity")
+        return await _try_gui_dialog(
+            "zenity",
+            ["--password", f"--title={title}"],
+            method_label="zenity",
+            play_alert=False,  # the alert around both dialogs is already running
+        )
 
 
 async def _try_zenity_confirm(command: str, title: str) -> Optional[bool]:
@@ -516,7 +557,6 @@ async def _try_zenity_confirm(command: str, title: str) -> Optional[bool]:
     env = gui_env()
     if env is None:
         return None
-    await _play_alert_sound(env)
     # --no-markup: zenity parses --text as Pango markup by default, so any
     # command containing & < > (i.e. &&, 2>&1, redirects) fails to parse and
     # the dialog silently shows "Are you sure you want to proceed?" with NO

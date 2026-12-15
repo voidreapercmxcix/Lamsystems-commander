@@ -45,4 +45,4 @@ lamsystems-commander = "lamsystems_commander.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-lamsystems_commander = ["py.typed"]
+lamsystems_commander = ["py.typed", "sounds/*.wav"]
