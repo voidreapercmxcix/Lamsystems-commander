@@ -310,6 +310,40 @@ Force a method with `LAMSYSTEMS_COMMANDER_SUDO_MODE`: `auto` (default),
 `elicit`, `zenity`, `kdialog`, `pkexec`, or `off`. Dialog timeout:
 `LAMSYSTEMS_COMMANDER_SUDO_DIALOG_TIMEOUT` seconds (default 90).
 
+**Alert sound.** While a kdialog / zenity sudo dialog is open, the server
+plays a short clip (`src/lamsystems_commander/sounds/sudo-alert.wav`) twice
+when it appears, then once every 10 seconds until you answer or the dialog
+times out, so a waiting prompt is hard to miss. It plays with `paplay` (or
+`pw-play`), and falls back to the desktop `dialog-warning` sound if neither
+the clip nor a player is available. The elicitation and pkexec paths have no
+alert.
+
+Set these in the `env` block of the commander's entry in your MCP client
+config, then restart the client:
+
+| Variable | Effect |
+|---|---|
+| `LAMSYSTEMS_COMMANDER_SUDO_ALERT=off` | No alert at all (default: on) |
+| `LAMSYSTEMS_COMMANDER_SUDO_ALERT_SOUND=/path/to/clip.wav` | Use your own clip. Keep it short, because it plays twice back to back. A missing file falls back to the bundled clip. |
+| `LAMSYSTEMS_COMMANDER_SUDO_ALERT_INTERVAL=10` | Seconds between repeats (default 10) |
+
+**Shortcut — Claude desktop on Linux only.** If your config is at
+`~/.config/Claude/claude_desktop_config.json` and the server entry is named
+`lamsystems-commander`, these toggle the alert without hand-editing the JSON.
+Each saves a `.bak` copy first and rewrites the file with 2-space indenting.
+Restart Claude desktop afterwards.
+
+```bash
+# alert off
+python3 -c "import json,shutil,os; p=os.path.expanduser('~/.config/Claude/claude_desktop_config.json'); shutil.copy(p,p+'.bak'); d=json.load(open(p)); d['mcpServers']['lamsystems-commander'].setdefault('env',{})['LAMSYSTEMS_COMMANDER_SUDO_ALERT']='off'; json.dump(d,open(p,'w'),indent=2); print('sudo alert OFF - restart Claude desktop')"
+
+# alert back on
+python3 -c "import json,shutil,os; p=os.path.expanduser('~/.config/Claude/claude_desktop_config.json'); shutil.copy(p,p+'.bak'); d=json.load(open(p)); d['mcpServers']['lamsystems-commander'].get('env',{}).pop('LAMSYSTEMS_COMMANDER_SUDO_ALERT',None); json.dump(d,open(p,'w'),indent=2); print('sudo alert ON - restart Claude desktop')"
+```
+
+On macOS, Windows, other MCP clients, or with a differently named entry, set
+the variable in your client's `env` block by hand instead.
+
 GUI fallbacks: `sudo dnf install zenity` or `kdialog`; `pkexec` comes with
 polkit.
 
