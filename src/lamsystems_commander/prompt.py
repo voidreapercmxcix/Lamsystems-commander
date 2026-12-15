@@ -388,17 +388,51 @@ async def _dialog_communicate(proc, *, timeout: float):
 # _SUDO_ALERT_REPEAT_S seconds until it is answered or times out. Falls back
 # to the desktop "dialog-warning" sound if the clip or a player is missing.
 # Runs as a background task: never delays or blocks the dialog, fails silently.
+#
+# Settings (env vars, read each time a dialog opens; set them in the MCP client
+# config and restart the client):
+#   LAMSYSTEMS_COMMANDER_SUDO_ALERT=off              no alert at all (default: on)
+#   LAMSYSTEMS_COMMANDER_SUDO_ALERT_SOUND=/path.wav  use this clip instead
+#   LAMSYSTEMS_COMMANDER_SUDO_ALERT_INTERVAL=10      seconds between repeats
 _SUDO_ALERT_CLIP = Path(__file__).resolve().parent / "sounds" / "sudo-alert.wav"
 _SUDO_ALERT_REPEAT_S: float = 10.0
+
+
+def _sudo_alert_enabled() -> bool:
+    value = os.environ.get("LAMSYSTEMS_COMMANDER_SUDO_ALERT", "on").strip().lower()
+    return value not in ("off", "0", "false", "no", "none")
+
+
+def _sudo_alert_interval() -> float:
+    """Repeat interval in seconds; a missing, bad or non-positive value
+    falls back to the default."""
+    raw = os.environ.get("LAMSYSTEMS_COMMANDER_SUDO_ALERT_INTERVAL", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return _SUDO_ALERT_REPEAT_S
+    return value if value > 0 else _SUDO_ALERT_REPEAT_S
+
+
+def _sudo_alert_clip() -> Optional[Path]:
+    """The custom clip if set and present, else the bundled one, else None."""
+    custom = os.environ.get("LAMSYSTEMS_COMMANDER_SUDO_ALERT_SOUND", "").strip()
+    if custom:
+        path = Path(custom).expanduser()
+        if path.is_file():
+            return path
+        _log.debug(f"LAMSYSTEMS_COMMANDER_SUDO_ALERT_SOUND not found: {custom!r}; using bundled clip")
+    return _SUDO_ALERT_CLIP if _SUDO_ALERT_CLIP.is_file() else None
 _ALERT_SOUND_FILE = "/usr/share/sounds/ocean/stereo/dialog-warning.oga"
 _ALERT_SOUND_FALLBACK = "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"
 
 
 def _alert_sound_argv() -> Optional[list[str]]:
-    if _SUDO_ALERT_CLIP.is_file():
+    clip = _sudo_alert_clip()
+    if clip is not None:
         for player in ("paplay", "pw-play"):
             if shutil.which(player):
-                return [player, str(_SUDO_ALERT_CLIP)]
+                return [player, str(clip)]
     if shutil.which("canberra-gtk-play"):
         return ["canberra-gtk-play", "-i", "dialog-warning",
                 "-d", "lamsystems-commander sudo approval"]
@@ -444,9 +478,9 @@ async def _play_alert_once(argv: list[str], env: dict) -> None:
 
 
 async def _sudo_alert_loop(env: dict) -> None:
-    """Double play on open, then one play every _SUDO_ALERT_REPEAT_S seconds,
-    forever (the caller cancels it when the dialog closes)."""
-    interval = _SUDO_ALERT_REPEAT_S
+    """Double play on open, then one play every interval seconds, forever
+    (the caller cancels it when the dialog closes)."""
+    interval = _sudo_alert_interval()
     argv = _alert_sound_argv()
     if argv is None:
         return
@@ -464,7 +498,11 @@ async def _sudo_alert_loop(env: dict) -> None:
 
 @contextlib.asynccontextmanager
 async def _sudo_alert(env: dict):
-    """Keep the sudo alert sounding for as long as the `async with` body runs."""
+    """Keep the sudo alert sounding for as long as the `async with` body runs.
+    With LAMSYSTEMS_COMMANDER_SUDO_ALERT=off it does nothing."""
+    if not _sudo_alert_enabled():
+        yield
+        return
     task = asyncio.create_task(_sudo_alert_loop(env))
     try:
         yield
