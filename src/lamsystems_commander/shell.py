@@ -602,24 +602,152 @@ def command_targets_server_source(command: str) -> bool:
     return _SERVER_SOURCE_DIR in command
 
 
+# `sudo` only counts when it is RUN — the first word of a segment, or after
+# wrappers like `env X=1` / `nice -n 5` / `timeout 30` — never when it is just
+# an argument. `grep sudo /etc/group`, `man sudo`, `espeak-ng sudo` used to pop
+# the password dialog AND get `sudo` rewritten to `sudo -S -p ''` inside their
+# arguments, feeding the password to a program that was not sudo. Detection
+# and rewriting share one scanner (_sudo_token_spans), so they can never
+# disagree about which words are sudo.
+_SUDO_PREFIX_WRAPPERS = (_COMMAND_WRAPPERS - {"sudo"}) | {"exec", "command"}
+_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_WRAPPER_VALUE_RE = re.compile(r"^-?\d+(\.\d+)?[smhd]?$")   # 5, -5, 30, 30s, 1.5m
+
+
+def _scan_shell_words(command: str) -> list[tuple]:
+    """Quote-aware scan of `command` into word and operator tokens.
+
+    Returns a list of (kind, value, start, end): kind is "word" or "op";
+    value is the word with quotes/escapes removed (what the shell would
+    run); start/end are offsets into `command` so a word can be replaced
+    in place without disturbing anything else. Segment-breaking operators
+    are | || |& & && ; ( ) and newline. `&` inside a redirect (2>&1, >&2,
+    &> file) stays part of the word. Raises ValueError on unbalanced quotes.
+    """
+    tokens: list[tuple] = []
+    i, n = 0, len(command)
+    while i < n:
+        c = command[i]
+        if c in " \t":
+            i += 1
+            continue
+        if c == "\n" or c in ";()":
+            tokens.append(("op", c, i, i + 1))
+            i += 1
+            continue
+        if c == "|":
+            j = i + 2 if command[i + 1:i + 2] in ("|", "&") else i + 1
+            tokens.append(("op", command[i:j], i, j))
+            i = j
+            continue
+        if c == "&" and command[i + 1:i + 2] != ">":
+            j = i + 2 if command[i + 1:i + 2] == "&" else i + 1
+            tokens.append(("op", command[i:j], i, j))
+            i = j
+            continue
+        # A word: runs until unquoted whitespace or a segment operator.
+        start, value = i, []
+        in_single = in_double = False
+        while i < n:
+            c = command[i]
+            if in_single:
+                if c == "'":
+                    in_single = False
+                else:
+                    value.append(c)
+                i += 1
+                continue
+            if in_double:
+                if c == '"':
+                    in_double = False
+                elif c == "\\" and i + 1 < n and command[i + 1] in '$`"\\\n':
+                    value.append(command[i + 1])
+                    i += 1
+                else:
+                    value.append(c)
+                i += 1
+                continue
+            if c == "'":
+                in_single = True
+            elif c == '"':
+                in_double = True
+            elif c == "\\" and i + 1 < n:
+                value.append(command[i + 1])
+                i += 1
+            elif c in " \t\n;()|":
+                break
+            elif c == "&" and not (value and value[-1] in "<>") and command[i + 1:i + 2] != ">":
+                break
+            else:
+                value.append(c)
+            i += 1
+        if in_single or in_double:
+            raise ValueError("unbalanced quotes")
+        tokens.append(("word", "".join(value), start, i))
+    return tokens
+
+
+def _sudo_token_spans(command: str) -> list[tuple[int, int]]:
+    """(start, end) offsets of every word in `command` that RUNS sudo.
+
+    Per segment: skip leading `KEY=value` assignments and wrappers (with
+    their flags / numeric / duration values); if the next word is sudo, it
+    counts. If the real binary is exec-capable (find -exec, xargs, watch...)
+    its arguments are a command, so a sudo word anywhere in them counts too.
+    Raises ValueError on unbalanced quotes.
+    """
+    spans: list[tuple[int, int]] = []
+    segments: list[list[tuple]] = [[]]
+    for tok in _scan_shell_words(command):
+        if tok[0] == "op":
+            segments.append([])
+        else:
+            segments[-1].append(tok)
+    for seg in segments:
+        i = 0
+        while i < len(seg) and _ASSIGNMENT_RE.match(seg[i][1]):
+            i += 1
+        while i < len(seg):
+            value = seg[i][1]
+            if value in _SUDO_BINARIES:
+                spans.append((seg[i][2], seg[i][3]))
+                break
+            name = value.split("/")[-1]
+            if name in _SUDO_PREFIX_WRAPPERS:
+                i += 1
+                while i < len(seg) and (
+                    seg[i][1].startswith("-")
+                    or "=" in seg[i][1]
+                    or _WRAPPER_VALUE_RE.match(seg[i][1])
+                ):
+                    if seg[i][1] in _SUDO_BINARIES:
+                        break
+                    i += 1
+                continue
+            if name == "uv":
+                j, _err = _unwrap_uv_run([t[1] for t in seg], i)
+                if j > i and seg[j][1] != "-m":
+                    i = j
+                    continue
+            if name in _EXEC_CAPABLE_BINARIES:
+                spans.extend((t[2], t[3]) for t in seg[i + 1:] if t[1] in _SUDO_BINARIES)
+            break
+    return spans
+
+
 def command_requires_sudo(command: str) -> bool:
-    """Return True if any token in the command is sudo (after pipes, &&, ;, etc.).
+    """Return True if the command actually RUNS sudo somewhere.
 
-    We deliberately use a shell-aware tokenizer rather than a substring match
-    so that legitimate strings like `echo "do not sudo"` don't trigger the gate,
-    while pipelines like `cat foo | sudo tee bar` do.
+    `cat foo | sudo tee bar`, `a && sudo b`, `env X=1 sudo b` → True.
+    `grep sudo /etc/group`, `echo sudo`, `man sudo` → False.
 
-    Anything that fails to tokenize falls back to a conservative substring check,
-    so malformed commands still get gated.
+    Anything that fails to scan (unbalanced quotes) falls back to the old
+    conservative any-word check, so malformed commands still get gated.
     """
     try:
-        tokens = shlex.split(command, posix=True)
+        return bool(_sudo_token_spans(command))
     except ValueError:
-        return "sudo" in command.split()
-
-    # Strip shell operators; whatever's left as a "word" we check.
-    operators = {"|", "||", "&&", ";", "&", "(", ")", "{", "}"}
-    return any(tok in _SUDO_BINARIES for tok in tokens if tok not in operators)
+        return any(tok in _SUDO_BINARIES for tok in command.split())
 
 
 # ---------------------------------------------------------------------------
@@ -1643,6 +1771,29 @@ def _rewrite_sudo_in_command(command: str) -> str:
 
 
 def _replace_sudo_word(command: str, *, replacement: str) -> str:
+    """Replace each word that RUNS sudo with `replacement`, leaving every
+    other character of the command exactly as it was.
+
+    Uses the same scanner as command_requires_sudo, so only the sudo words
+    detection counted are rewritten: in `sudo grep sudo /etc/group` only the
+    first becomes `sudo -S -p ''`. A quoted `"sudo"` in command position
+    still runs sudo in a real shell, so it is rewritten too. Falls back to the
+    legacy word-boundary scanner if the command cannot be scanned."""
+    try:
+        spans = _sudo_token_spans(command)
+    except ValueError:
+        return _replace_sudo_word_legacy(command, replacement=replacement)
+    out: list[str] = []
+    last = 0
+    for start, end in spans:
+        out.append(command[last:start])
+        out.append(replacement)
+        last = end
+    out.append(command[last:])
+    return "".join(out)
+
+
+def _replace_sudo_word_legacy(command: str, *, replacement: str) -> str:
     """Quote-aware replacement of the standalone token `sudo` with `replacement`."""
     out: list[str] = []
     i = 0
