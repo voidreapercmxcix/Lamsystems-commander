@@ -376,11 +376,73 @@ async def _dialog_communicate(proc, *, timeout: float):
         return None, None
 
 
+# ---------------------------------------------------------------------------
+# Sudo dialog alert sound
+# ---------------------------------------------------------------------------
+# The destroy gate's kdialog --warningyesno gets Plasma's warning sound for
+# free; the sudo --password dialog is silent, so it is easy to miss while
+# typing elsewhere. Play the same "dialog-warning" sound when a sudo dialog
+# appears. Fire-and-forget: never delays or blocks the dialog, fails silently.
+_ALERT_SOUND_FILE = "/usr/share/sounds/ocean/stereo/dialog-warning.oga"
+_ALERT_SOUND_FALLBACK = "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"
+_alert_tasks: set = set()
+
+
+def _alert_sound_argv() -> Optional[list[str]]:
+    if shutil.which("canberra-gtk-play"):
+        return ["canberra-gtk-play", "-i", "dialog-warning",
+                "-d", "lamsystems-commander sudo approval"]
+    sound = next(
+        (p for p in (_ALERT_SOUND_FILE, _ALERT_SOUND_FALLBACK) if os.path.isfile(p)),
+        None,
+    )
+    if sound is None:
+        return None
+    for player in ("paplay", "pw-play"):
+        if shutil.which(player):
+            return [player, sound]
+    return None
+
+
+async def _reap_alert(proc) -> None:
+    """Wait for the sound player to exit so it never lingers as a zombie."""
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+            await proc.wait()
+        except Exception:
+            pass
+
+
+async def _play_alert_sound(env: dict) -> None:
+    argv = _alert_sound_argv()
+    if argv is None:
+        return
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+            env=env,
+        )
+    except Exception as e:
+        _log.debug(f"sudo alert sound failed to start ({type(e).__name__}: {e})")
+        return
+    task = asyncio.create_task(_reap_alert(proc))
+    _alert_tasks.add(task)
+    task.add_done_callback(_alert_tasks.discard)
+
+
 async def _try_gui_dialog(
     binary_name: str,
     argv: list[str],
     *,
     method_label: str,
+    play_alert: bool = True,
 ) -> Optional[SudoApprovalResult]:
     """Common runner for zenity/kdialog. Returns None if the binary is missing
     or no DISPLAY/WAYLAND_DISPLAY is available."""
@@ -390,6 +452,8 @@ async def _try_gui_dialog(
     if env is None:
         # No graphical session reachable from this process — dialog would just hang.
         return None
+    if play_alert:
+        await _play_alert_sound(env)
 
     proc = await asyncio.create_subprocess_exec(
         binary_name, *argv,
@@ -442,6 +506,7 @@ async def _try_zenity(command: str) -> Optional[SudoApprovalResult]:
         "zenity",
         ["--password", f"--title={title}"],
         method_label="zenity",
+        play_alert=False,  # the confirm dialog just before it already pinged
     )
 
 
@@ -451,6 +516,7 @@ async def _try_zenity_confirm(command: str, title: str) -> Optional[bool]:
     env = gui_env()
     if env is None:
         return None
+    await _play_alert_sound(env)
     # --no-markup: zenity parses --text as Pango markup by default, so any
     # command containing & < > (i.e. &&, 2>&1, redirects) fails to parse and
     # the dialog silently shows "Are you sure you want to proceed?" with NO
